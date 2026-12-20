@@ -1,19 +1,14 @@
 import { createClient } from "@/utils/supabase/server";
 import { buildUserContext } from "@/lib/context";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import { streamMentorWithFallback } from "@/lib/ai";
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
-  streamText,
-  toUIMessageStream,
   UIMessage,
 } from "ai";
 
 export const maxDuration = 30;
-
-const openrouter = createOpenRouter({
-  apiKey: process.env.OPENROUTER_API_KEY,
-});
 
 export async function POST(req: Request) {
   const supabase = await createClient();
@@ -43,13 +38,18 @@ export async function POST(req: Request) {
   User's job search data:
   ${JSON.stringify(userContext, null, 2)}`;
 
-  const result = streamText({
-    model: openrouter(process.env.OPENROUTER_MODEL ?? "openai/gpt-oss-120b:free"),
-    system: systemPrompt,
-    messages: await convertToModelMessages(messages),
+  const modelMessages = await convertToModelMessages(messages);
+
+  const stream = createUIMessageStream({
+    execute: async ({ writer }) => {
+      await streamMentorWithFallback({
+        system: systemPrompt,
+        messages: modelMessages,
+        writer,
+      });
+    },
+    onError: (err) => (err instanceof Error ? err.message : "Failed to generate mentor response."),
   });
 
-  return createUIMessageStreamResponse({
-    stream: toUIMessageStream({ stream: result.stream }),
-  });
+  return createUIMessageStreamResponse({ stream });
 }
