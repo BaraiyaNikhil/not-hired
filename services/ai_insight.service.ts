@@ -1,15 +1,23 @@
 import "server-only";
 
-import { generateText, Output } from "ai";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { buildUserContext } from "@/lib/context";
+import { generateStructuredWithFallback } from "@/lib/ai";
 import { InsightResponse, AiInsight } from "@/types/dashboard";
 import { toast } from "sonner";
 
-const openrouter = createOpenRouter({
-  apiKey: process.env.OPENROUTER_API_KEY,
+const insightsSchema = z.object({
+  insights: z
+    .array(
+      z.object({
+        id: z.string(),
+        type: z.enum(["info", "warning", "critical"]),
+        text: z.string(),
+        action: z.string(),
+      })
+    )
+    .length(3),
 });
 
 export async function getOrGenerateNudges(
@@ -99,27 +107,11 @@ export async function getOrGenerateNudges(
   Each should have a short, punchy 'text' (2-3 sentences using their actual numbers) and an actionable 'action' (One specific action they can do today).`;
 
   try {
-    const { output } = await generateText({
-      model: openrouter(process.env.OPENROUTER_MODEL || "openai/gpt-oss-20b:free"),
+    const object = await generateStructuredWithFallback({
       system: systemPrompt,
       prompt: promptContext,
-      output: Output.object({
-        schema: z.object({
-          insights: z
-            .array(
-              z.object({
-                id: z.string(),
-                type: z.enum(["info", "warning", "critical"]),
-                text: z.string(),
-                action: z.string(),
-              })
-            )
-            .length(3),
-        }),
-      }),
+      schema: insightsSchema,
     });
-
-    const object = output;
 
     const newCache = await prisma.userInsightCache.upsert({
       where: { userId },
